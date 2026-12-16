@@ -1,0 +1,17 @@
+{
+  "name": "gebeta-email-bot",
+  "version": "1.0.0",
+  "description": "Forward new emails from apply@gebetatech.com to Telegram",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "check": "node index.js --check",
+    "preview": "node index.js --preview"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "imapflow": "^1.0.164",
+    "mailparser": "^3.7.1"
+  }
+}
