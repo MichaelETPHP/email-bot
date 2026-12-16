@@ -1,12 +1,18 @@
 services:
   email-bot:
     build: .
-    container_name: gebeta-email-bot
     restart: unless-stopped
-    # Settings come from .env, or from the hosting panel's environment variables if there is no .env.
-    env_file:
-      - path: .env
-        required: false
+    # Each setting is listed by name so hosting panels (e.g. Coolify) pass their
+    # environment variables in. Locally, `docker compose` fills them from .env.
+    environment:
+      - IMAP_HOST=${IMAP_HOST:-mail.gebetatech.com}
+      - IMAP_PORT=${IMAP_PORT:-993}
+      - IMAP_USER=${IMAP_USER:-apply@gebetatech.com}
+      - IMAP_PASS=${IMAP_PASS}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-MikaET}
+      - SEND_ATTACHMENTS=${SEND_ATTACHMENTS:-true}
+      - PORT=3000
     # Status page for the production domain; the proxy reaches it on 3000.
     expose:
       - "3000"
