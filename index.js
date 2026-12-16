@@ -3,6 +3,7 @@ import 'dotenv/config';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -172,6 +173,13 @@ async function handleUpdate(u) {
 
 async function pollTelegram() {
   let offset = 0;
+  // Confirm the token right away; getUpdates long-polls up to 30s before its first answer.
+  try {
+    await tg('getMe', {});
+    health.telegram = true;
+  } catch (e) {
+    log('Telegram login failed:', e.message);
+  }
   for (;;) {
     try {
       const ups = await tg('getUpdates', {
@@ -179,11 +187,13 @@ async function pollTelegram() {
         timeout: 30,
         allowed_updates: ['message', 'edited_message', 'my_chat_member'],
       });
+      health.telegram = true;
       for (const u of ups) {
         offset = u.update_id + 1;
         await handleUpdate(u).catch((e) => log('Update error:', e.message));
       }
     } catch (e) {
+      health.telegram = false;
       log('Telegram poll error:', e.message);
       await new Promise((r) => setTimeout(r, 5000));
     }
@@ -228,6 +238,7 @@ async function forward(mail) {
 // ---------- IMAP ----------
 let state = loadState();
 let client;
+const health = { imap: false, telegram: false, startedAt: new Date(), lastEmailAt: null };
 let busy = false;
 let again = false;
 
@@ -253,6 +264,7 @@ async function processNew() {
         const mail = await simpleParser(m.source);
         log(`New email uid=${m.uid}: ${mail.subject}`);
         await forward(mail);
+        health.lastEmailAt = new Date();
         state.lastUid = m.uid;
         saveState(state);
       }
@@ -276,6 +288,7 @@ async function connect() {
 
   await client.connect();
   const box = await client.mailboxOpen('INBOX');
+  health.imap = true;
   log(`Connected. INBOX has ${box.exists} messages.`);
 
   // First run or mailbox reset: start from now, don't flood old mail.
@@ -296,13 +309,36 @@ async function run() {
       const timer = setInterval(() => processNew(), POLL_MS);
       await new Promise((resolve) => client.once('close', resolve));
       clearInterval(timer);
+      health.imap = false;
       log('Connection closed. Reconnecting in 10s…');
     } catch (e) {
+      health.imap = false;
       log('Connect failed:', e.message, '— retry in 10s');
       try { await client?.logout(); } catch {}
     }
     await new Promise((r) => setTimeout(r, 10_000));
   }
+}
+
+// ---------- status page / health check (GET /, /health) ----------
+// Public, so it shows connection status only: no email contents, addresses or IDs.
+function startStatusServer() {
+  const port = Number(process.env.PORT || 3000);
+  http
+    .createServer((req, res) => {
+      const ok = health.imap && health.telegram;
+      const body = {
+        status: ok ? 'ok' : 'degraded',
+        mailbox: health.imap ? 'connected' : 'disconnected',
+        telegram: health.telegram ? 'connected' : 'disconnected',
+        adminLinked: Boolean(state.adminChatId),
+        uptimeMinutes: Math.floor((Date.now() - health.startedAt) / 60000),
+        lastEmailForwardedAt: health.lastEmailAt,
+      };
+      res.writeHead(ok ? 200 : 503, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify(body, null, 2));
+    })
+    .listen(port, () => log(`Status page on :${port}`));
 }
 
 // ---------- check mode: `npm run check` ----------
@@ -366,6 +402,7 @@ if (process.argv.includes('--preview')) {
 } else {
   if (!TELEGRAM_BOT_TOKEN) throw new Error('Set TELEGRAM_BOT_TOKEN in .env');
   if (!state.adminChatId) log(`Waiting for @${ADMIN_USERNAME} to send /start to the bot…`);
+  startStatusServer();
   pollTelegram();
   run();
 }

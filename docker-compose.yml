@@ -3,7 +3,13 @@ services:
     build: .
     container_name: gebeta-email-bot
     restart: unless-stopped
-    env_file: .env
+    # Settings come from .env, or from the hosting panel's environment variables if there is no .env.
+    env_file:
+      - path: .env
+        required: false
+    # Status page for the production domain; the proxy reaches it on 3000.
+    expose:
+      - "3000"
     volumes:
       - ./data:/app/data
     logging:
